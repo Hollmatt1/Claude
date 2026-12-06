@@ -28,8 +28,8 @@ front is capped by the pocket, and only the front needed to be.
 
 ```
 python3 -m pip install -r requirements.txt
-python3 src/manga_cube.py --out stl          # writes all 12 STLs
-PYTHONPATH=src python3 src/verify_cube.py    # parts, fit, locks, printability
+python3 src/manga_cube.py --out stl          # writes all 16 STLs (12 structural parts + 4 post covers)
+make check                                    # install deps, build STLs, run every check
 PYTHONPATH=src python3 src/render_cube.py --out docs
 ```
 
@@ -90,7 +90,7 @@ also pulls a base octant sideways and checks it fouls its key.
 | | |
 | --- | --- |
 | Assembled | 264 × 264 × 264 mm, true cube |
-| Parts | 8 octants (176 mm base, 88 mm cap) + 4 post covers + 4 keys |
+| Parts | 8 octants (176 mm base, 88 mm cap, 94 mm with tenons) + 4 post covers + 4 keys |
 | Capacity | 10 volumes, pressed together in one pocket |
 | Pocket | 202 × 124 × 194 mm — 2 mm slack over 10 spines, books 3 mm proud |
 | Floor / ceiling | 34 / 36 mm |
