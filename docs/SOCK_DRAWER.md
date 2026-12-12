@@ -1,6 +1,10 @@
 # Sock drawer dividers (A1 mini)
 
-![preview](sock_drawer_preview.png)
+![render](sock_drawer_hero.png)
+
+![top view](sock_drawer_top.png)
+
+![layout](sock_drawer_preview.png)
 
 Two walls run front to back and split the drawer into three zones:
 everyday ankle socks (~40%), crew and wool socks (~35%), and odds and ends
