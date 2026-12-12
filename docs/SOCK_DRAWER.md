@@ -59,7 +59,9 @@ python3 src/sock_dividers.py --width W --depth D --height H --front-min F
 ```
 
 The rail pieces, wall segment length and side cross walls follow the drawer
-size. The script refuses to build if the walls would catch the scalloped front.
+size. Every part is kept at least 5 mm below the lowest point of the wavy
+front: if `--front-min` is low, the walls and cross walls shrink to fit, and
+the script checks each part before writing it.
 
 Renders: `cd tools/sock_render && npm install && python3 -m http.server 8765 &`
 then, from the repo root, `python3 tools/sock_render/export.py a tools/sock_render/scene_a.json`

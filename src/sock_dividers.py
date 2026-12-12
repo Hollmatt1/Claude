@@ -51,13 +51,15 @@ DRAWER_W = 760.0
 DRAWER_D = 400.0
 DRAWER_H = 130.0
 FRONT_MIN_H = 95.0     # lowest point of the scalloped front
+FRONT_CLEAR = 5.0      # nothing may rise above FRONT_MIN_H - FRONT_CLEAR
 
 PITCH = 40.0           # grid spacing of the rail notches
 FIT = 0.4              # clearance for anything that slides over a wall
 
 # Walls
 WALL_T = 3.0
-WALL_H = 80.0
+WALL_H_MAX = 80.0      # preferred wall height
+WALL_H = WALL_H_MAX    # actual; lowered by fit_height() to clear the front
 FOOT_W = 16.0          # slim foot under long walls
 FOOT_T = 2.0
 GUSSET = 5.0
@@ -264,12 +266,26 @@ def sachet_clip() -> Manifold:
 # build
 # --------------------------------------------------------------------------
 
-def check_drawer(width, depth, height, front_min):
-    if WALL_H + FORK_TOP > front_min - 5:
-        raise SystemExit(f"walls ({WALL_H:.0f} mm) would catch the scalloped front "
-                         f"({front_min:.0f} mm low point): lower WALL_H")
-    if WALL_H + FORK_TOP > height - 3:
-        raise SystemExit("walls taller than the drawer")
+def fit_height(height: float, front_min: float) -> float:
+    """Set WALL_H so the tallest part (a cross wall's fork top) stays
+    FRONT_CLEAR below the lowest point of the scalloped front."""
+    global WALL_H
+    limit = min(front_min - FRONT_CLEAR, height - 3)
+    WALL_H = min(WALL_H_MAX, limit - FORK_TOP)
+    if WALL_H < 40:
+        raise SystemExit(f"the front dips to {front_min:.0f} mm; walls would be "
+                         f"only {WALL_H:.0f} mm tall")
+    return limit
+
+
+def installed_top(name: str, m: Manifold) -> float:
+    """Highest point of a part once it is in the drawer."""
+    z = m.bounding_box()[5]
+    if name == "joint_clip":       # printed upside down; hangs from the wall top
+        return FOOT_T + CLIP_DROP + z
+    if name == "sachet_clip":      # hook rests on the wall top
+        return WALL_H + SACHET_SKIN
+    return z
 
 
 def rail_pieces(width: float) -> list[tuple[float, float, tuple]]:
@@ -298,7 +314,7 @@ def rail_pieces(width: float) -> list[tuple[float, float, tuple]]:
 
 def build(width=DRAWER_W, depth=DRAWER_D, height=DRAWER_H, front_min=FRONT_MIN_H):
     """Return ([(name, manifold, suggested qty)], info)."""
-    check_drawer(width, depth, height, front_min)
+    limit = fit_height(height, front_min)
     total = wall_length(depth)
     segs = segment_lengths(total)
     n_seg = len(segs)
@@ -343,7 +359,13 @@ def build(width=DRAWER_W, depth=DRAWER_D, height=DRAWER_H, front_min=FRONT_MIN_H
         parts.append((f"tray_{lanes}x{deep}", tray(lanes, deep), 1))
     parts.append(("sachet_clip", sachet_clip(), 2))
 
-    info = dict(segments=segs, margin=m, notches=notch_count(width))
+    for name, part, _ in parts:
+        top = installed_top(name, part)
+        if top > limit + 1e-6:
+            raise SystemExit(f"{name} stands {top:.1f} mm tall, above the "
+                             f"{limit:.1f} mm limit under the wavy front")
+    tallest = max(installed_top(n, p) for n, p, _ in parts)
+    info = dict(limit=limit, tallest=tallest, segments=segs, margin=m, notches=notch_count(width))
     return parts, info
 
 
@@ -366,6 +388,8 @@ def main():
         to_trimesh(m).export(path)
         print(f"{path}  x{qty}")
     segs = info["segments"]
+    print(f"\nwavy front low point {a.front_min:.0f} mm: tallest part {info['tallest']:.1f} mm, "
+          f"{a.front_min - info['tallest']:.1f} mm below it (walls {WALL_H:.1f} mm)")
     print(f"\nnotches every {PITCH:.0f} mm, first at {info['margin'] + PITCH:.0f} mm "
           f"from the left; {info['notches'] - 1} usable")
     print(f"long wall: {len(segs)} segments of {segs[0]:.1f} mm")
