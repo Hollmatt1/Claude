@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""Sock drawer dividers for the A1 mini.
+"""Modular sock drawer dividers for the A1 mini.
 
-Two long walls run front to back and split the drawer into three zones:
+Everything lifts out and goes back in a different arrangement. Nothing is
+glued or screwed to the drawer.
 
-    | everyday ankle socks | crew + wool socks | odds and ends |
-    |        ~40 %         |       ~35 %       |     ~25 %     |
+  rails        Lie along the back and the front of the drawer. Each has a
+               notch every 40 mm (the PITCH), so a long wall can stand at
+               any notch.
+  long walls   Run back to front and drop into a notch at each end. Each
+               prints as segments joined by slide-down joint clips.
+  cross walls  Run left to right. A fork on the end slides down over a long
+               wall at ANY point along it, so the cross wall can be moved
+               forward or back freely. "Bridge" walls fork onto a long wall
+               at both ends; "side" walls fork at one end and butt against
+               the drawer's side at the other.
+  trays        Open bins sized to the grid, for small things.
+  sachet clip  Hooks over any wall and holds a lavender sachet.
 
-Each wall is longer than the 180 mm plate, so it prints as segments that
-butt end to end. A slide-down H clip straddles every joint and holds the two
-segments in line. Each segment stands on a wide T foot so the wall stays
-upright under a pile of socks. Nothing is glued or screwed to the drawer.
-
-Extras:
-  tray    an open tray for the front of the odds zone (laces, sleep mask,
-          small bags), with one cross wall.
-  sachet  a clip that hooks over the top of a wall and holds a lavender
-          sachet in a slotted cage.
-
-The drawer front is scalloped and dips lowest near the middle, so the walls
-stay below FRONT_MIN_H. The script refuses to build if they would not.
+Notches sit at x = MARGIN + k * PITCH from the left, where MARGIN centres the
+grid in the drawer. So a lane between two long walls is always a whole number
+of pitches wide, and a bridge wall of that size fits it.
 
     python3 src/sock_dividers.py --out stl/sock_drawer
     python3 src/sock_dividers.py --width 760 --depth 400 --height 130 --front-min 95
@@ -43,45 +44,60 @@ from manifold3d import CrossSection, Manifold
 # --------------------------------------------------------------------------
 
 BUILD = 180.0          # A1 mini plate, every axis
-PLATE_MARGIN = 5.0     # keep parts this far inside the plate
+MAX_PART = 170.0       # longest part we allow on the plate
 
 # Drawer interior (estimated from a photo; override on the command line).
-DRAWER_W = 760.0       # left to right
-DRAWER_D = 400.0       # back to front
-DRAWER_H = 130.0       # floor to the top of the side walls
-FRONT_MIN_H = 95.0     # floor to the lowest point of the scalloped front
+DRAWER_W = 760.0
+DRAWER_D = 400.0
+DRAWER_H = 130.0
+FRONT_MIN_H = 95.0     # lowest point of the scalloped front
 
-# Where the two walls sit, as a fraction of drawer width from the left.
-SPLITS = (0.40, 0.75)
+PITCH = 40.0           # grid spacing of the rail notches
+FIT = 0.4              # clearance for anything that slides over a wall
 
-# Wall
-WALL_T = 3.0           # wall thickness
-WALL_H = 80.0          # overall height, foot included
-END_GAP = 1.0          # gap left at back and front so the wall drops in
-FOOT_W = 34.0          # width of the T foot
-FOOT_T = 2.4           # thickness of the foot
-GUSSET = 6.0           # fillet-like ribs where the wall meets the foot
+# Walls
+WALL_T = 3.0
+WALL_H = 80.0
+FOOT_W = 16.0          # slim foot under long walls
+FOOT_T = 2.0
+GUSSET = 5.0
+ROOT_H = FOOT_T + GUSSET * 1.6   # top of foot + gussets; forks stay above it
 
-# Joint clip
-CLIP_L = 36.0          # along the wall
-CLIP_SKIN = 1.8        # each cheek
-CLIP_FIT = 0.35        # total clearance across the wall
-CLIP_TOP = 2.4         # closed top
-CLIP_DROP = 6.0        # clip stops this far above the foot
+# Rails
+RAIL_SPINE = 3.0       # solid strip against the drawer wall
+RAIL_DEPTH = 12.0      # how far a rail reaches into the drawer
+RAIL_H = 18.0
+RAIL_PIECE = 4         # notches per full rail piece
 
-# Tray (front of the odds zone)
-TRAY_W = 150.0
-TRAY_D = 120.0
+# Joint clip (long wall segments)
+CLIP_L = 30.0
+CLIP_SKIN = 1.8
+CLIP_TOP = 2.4
+CLIP_DROP = 5.0
+
+# Cross wall fork
+FORK_L = 22.0          # along the long wall
+FORK_SKIN = 1.8
+FORK_TOP = 2.4
+FOOT_CLEAR = 0.6       # gap around a long wall's foot and gussets
+
+# Trays
 TRAY_H = 40.0
-TRAY_WALL = 2.0
+TRAY_WALL = 1.8
 TRAY_FLOOR = 1.6
+TRAY_SIZES = [(2, 3), (3, 3), (4, 3)]   # (lanes wide, pitches deep)
 
 # Sachet clip
 SACHET_W = 50.0
 SACHET_D = 32.0
 SACHET_H = 55.0
 SACHET_SKIN = 1.8
+SACHET_HOOK = 22.0
 SLOT_W = 3.0
+
+# Cross walls offered
+BRIDGE_SIZES = [2, 3, 4]        # lane width in pitches
+SIDE_SIZES = [1, 2, 3, 4]       # notches in from a drawer side
 
 
 # --------------------------------------------------------------------------
@@ -99,15 +115,26 @@ def to_trimesh(m: Manifold) -> trimesh.Trimesh:
     return trimesh.Trimesh(verts, faces, process=True)
 
 
-def wall_layout(width: float, splits=SPLITS) -> list[float]:
-    """Centre line x of each wall."""
-    return [width * s for s in splits]
+def grid_margin(width: float) -> float:
+    """Distance from the left side to notch 0, centring the grid."""
+    return (width - math.floor(width / PITCH) * PITCH) / 2
+
+
+def notch_x(width: float, k: int) -> float:
+    return grid_margin(width) + k * PITCH
+
+
+def notch_count(width: float) -> int:
+    """Usable notches: 1 .. n-1 (0 and n would sit on the drawer sides)."""
+    return int(math.floor(width / PITCH))
+
+
+def wall_length(depth: float) -> float:
+    return depth - 2 * RAIL_SPINE - 2 * FIT
 
 
 def segment_lengths(total: float) -> list[float]:
-    """Split one wall into equal segments that each fit the plate."""
-    usable = BUILD - 2 * PLATE_MARGIN
-    n = math.ceil(total / usable)
+    n = math.ceil(total / MAX_PART)
     return [total / n] * n
 
 
@@ -115,92 +142,121 @@ def segment_lengths(total: float) -> list[float]:
 # parts
 # --------------------------------------------------------------------------
 
-def wall_segment(length: float) -> Manifold:
-    """One wall segment, printed upright on its foot.
+def _gusset(y: float, side: int) -> Manifold:
+    half = WALL_T / 2
+    pts = [(side * half, FOOT_T), (side * (half + GUSSET), FOOT_T),
+           (side * half, FOOT_T + GUSSET * 1.6)]
+    if side < 0:
+        pts.reverse()
+    return CrossSection([pts]).extrude(2.0).rotate([90, 0, 0]).translate([0, y + 1, 0])
 
-    Local frame: wall runs along +Y from 0 to length, centred on x = 0,
-    foot on z = 0.
+
+def wall_segment(length: float, foot_back: bool, foot_front: bool) -> Manifold:
+    """Long wall segment, printed upright. Runs along +Y from 0 to length.
+
+    Ends that drop into a rail have no foot for the last RAIL_DEPTH, so the
+    wall can sit down inside the rail's notch.
     """
     half = WALL_T / 2
-    wall = box(-half, 0, 0, half, length, WALL_H)
-    foot = box(-FOOT_W / 2, 0, 0, FOOT_W / 2, length, FOOT_T)
-
-    # Triangular gussets every ~40 mm, both sides, stiffen the wall root.
-    gussets = []
-    # Keep the gussets clear of the joint clips at both ends.
-    lo = CLIP_L / 2 + 4
-    hi = length - CLIP_L / 2 - 4
-    n = max(2, round((hi - lo) / 40) + 1)
+    part = box(-half, 0, 0, half, length, WALL_H)
+    y0 = 0 if foot_back else RAIL_DEPTH + 1
+    y1 = length if foot_front else length - RAIL_DEPTH - 1
+    part = part + box(-FOOT_W / 2, y0, 0, FOOT_W / 2, y1, FOOT_T)
+    lo, hi = y0 + CLIP_L / 2 + 4, y1 - CLIP_L / 2 - 4
+    n = max(2, round((hi - lo) / 45) + 1)
     for i in range(n):
         y = lo + i * (hi - lo) / (n - 1)
-        for side in (-1, 1):
-            # triangle in XZ, extruded 2 mm along Y
-            pts = [
-                (side * half, FOOT_T),
-                (side * (half + GUSSET), FOOT_T),
-                (side * half, FOOT_T + GUSSET * 1.6),
-            ]
-            if side < 0:          # keep the outline counter-clockwise
-                pts.reverse()
-            tri = CrossSection([pts])
-            g = tri.extrude(2.0)  # along +Z, in the triangle's XY
-            # map (x, y, z) -> (x, z, y): rotate the extrusion so it lies in XZ
-            g = g.rotate([90, 0, 0]).translate([0, y + 1.0, 0])
-            gussets.append(g)
-
-    part = wall + foot
-    for g in gussets:
-        part = part + g
+        part = part + _gusset(y, 1) + _gusset(y, -1)
     return part
 
 
 def joint_clip() -> Manifold:
-    """H clip that slides down over a butt joint. Printed closed side down."""
-    gap = WALL_T + CLIP_FIT
+    """Slides down over a joint between two long wall segments.
+    Printed closed end down."""
+    gap = WALL_T + FIT
     outer = gap + 2 * CLIP_SKIN
     height = WALL_H - FOOT_T - CLIP_DROP
     body = box(-outer / 2, 0, 0, outer / 2, CLIP_L, height)
-    slot = box(-gap / 2, -1, CLIP_TOP, gap / 2, CLIP_L + 1, height + 1)
-    return body - slot
+    return body - box(-gap / 2, -1, CLIP_TOP, gap / 2, CLIP_L + 1, height + 1)
 
 
-def tray() -> Manifold:
-    outer = box(0, 0, 0, TRAY_W, TRAY_D, TRAY_H)
-    inner = box(TRAY_WALL, TRAY_WALL, TRAY_FLOOR,
-                TRAY_W - TRAY_WALL, TRAY_D - TRAY_WALL, TRAY_H + 1)
+def rail(length: float, notches: list[float]) -> Manifold:
+    """A comb that lies against the drawer's back or front wall.
+
+    X runs along the drawer, Y into the drawer (spine at y = 0). Notches are
+    full height, so a wall stands on the drawer floor inside one.
+    """
+    r = box(0, 0, 0, length, RAIL_DEPTH, RAIL_H)
+    gap = WALL_T + FIT
+    for x in notches:
+        r = r - box(x - gap / 2, RAIL_SPINE, -1, x + gap / 2, RAIL_DEPTH + 1, RAIL_H + 1)
+        # lead-in chamfer so a wall finds the notch
+        lead = Manifold.cube([gap + 3, RAIL_DEPTH, 3]).translate([-(gap + 3) / 2, RAIL_SPINE, 0])
+        r = r - lead.translate([x, 0, RAIL_H - 1.5])
+    return r
+
+
+def _fork(height: float) -> tuple[Manifold, Manifold]:
+    """Solid and cut for a fork centred at x = 0 that straddles a wall
+    running along Y."""
+    gap = WALL_T + FIT
+    outer = gap + 2 * FORK_SKIN
+    z0 = ROOT_H + FOOT_CLEAR
+    solid = box(-outer / 2, -FORK_L / 2, z0, outer / 2, FORK_L / 2, height + FORK_TOP)
+    cut = box(-gap / 2, -FORK_L / 2 - 1, -1, gap / 2, FORK_L / 2 + 1, height)
+    return solid, cut
+
+
+def cross_wall(span: float, fork_left: bool, fork_right: bool) -> Manifold:
+    """Cross wall from x = 0 to x = span (wall centres or drawer side).
+
+    Printed upright. The fork tops close at WALL_H + FORK_TOP and rest on the
+    long wall's top edge, which sets the height.
+    """
+    half = WALL_T / 2
+    gap = WALL_T + FIT
+    x0 = 0.0 if fork_left else FIT
+    x1 = span if fork_right else span - FIT
+    part = box(x0, -half, 0, x1, half, WALL_H)
+    cuts = []
+    for on, x in ((fork_left, 0.0), (fork_right, span)):
+        if not on:
+            continue
+        s, c = _fork(WALL_H)
+        part = part + s.translate([x, 0, 0])
+        cuts.append(c.translate([x, 0, 0]))
+        # clear the long wall's foot and gussets
+        cuts.append(box(x - FOOT_W / 2 - FOOT_CLEAR, -FORK_L, -1,
+                        x + FOOT_W / 2 + FOOT_CLEAR, FORK_L, ROOT_H + FOOT_CLEAR))
+    for c in cuts:
+        part = part - c
+    return part
+
+
+def tray(lanes: int, deep: int) -> Manifold:
+    """Open bin that fits a lane `lanes` pitches wide, between wall feet."""
+    w = lanes * PITCH - FOOT_W - 2 * FIT
+    d = deep * PITCH - 2 * FIT
+    outer = box(0, 0, 0, w, d, TRAY_H)
+    inner = box(TRAY_WALL, TRAY_WALL, TRAY_FLOOR, w - TRAY_WALL, d - TRAY_WALL, TRAY_H + 1)
     t = outer - inner
-    # one cross wall: small front pocket, bigger back pocket
-    y = TRAY_D * 0.4
-    t = t + box(TRAY_WALL, y - TRAY_WALL / 2, 0,
-                TRAY_W - TRAY_WALL, y + TRAY_WALL / 2, TRAY_H * 0.75)
-    # finger scoop in the front wall
-    scoop = Manifold.cylinder(TRAY_WALL * 4, 22, 22, 48).rotate([-90, 0, 0])
-    scoop = scoop.translate([TRAY_W / 2, -TRAY_WALL, TRAY_H])
-    return t - scoop
+    scoop = Manifold.cylinder(TRAY_WALL * 4, 16, 16, 48).rotate([-90, 0, 0])
+    return t - scoop.translate([w / 2, -TRAY_WALL, TRAY_H])
 
 
 def sachet_clip() -> Manifold:
-    """Slotted cage with a hook that drops over a wall top.
-
-    Printed upright, hook on top. The hook's slot is open downward, which
-    prints as a bridge across WALL_T + fit (about 3.4 mm): fine unsupported.
-    """
     s = SACHET_SKIN
     cage = box(0, 0, 0, SACHET_W, SACHET_D, SACHET_H)
     cage = cage - box(s, s, s, SACHET_W - s, SACHET_D - s, SACHET_H + 1)
-    # vertical vent slots on the two long faces
-    n = int((SACHET_W - 2 * 6) // (SLOT_W * 2))
+    n = int((SACHET_W - 12) // (SLOT_W * 2))
     for i in range(n):
         x = 6 + i * SLOT_W * 2 + SLOT_W / 2
         cage = cage - box(x, -1, 8, x + SLOT_W, SACHET_D + 1, SACHET_H - 8)
-    # hook: back plate rises above the cage, then a lip folds over the wall
-    gap = WALL_T + CLIP_FIT
-    hook_h = 22.0
-    plate = box(0, SACHET_D - s, SACHET_H, SACHET_W, SACHET_D, SACHET_H + hook_h)
-    top = box(0, SACHET_D - s, SACHET_H + hook_h - s,
-              SACHET_W, SACHET_D + gap + s, SACHET_H + hook_h)
-    lip = box(0, SACHET_D + gap, SACHET_H + hook_h - 14,
-              SACHET_W, SACHET_D + gap + s, SACHET_H + hook_h)
+    gap = WALL_T + FIT
+    h = SACHET_HOOK
+    plate = box(0, SACHET_D - s, SACHET_H, SACHET_W, SACHET_D, SACHET_H + h)
+    top = box(0, SACHET_D - s, SACHET_H + h - s, SACHET_W, SACHET_D + gap + s, SACHET_H + h)
+    lip = box(0, SACHET_D + gap, SACHET_H + h - 14, SACHET_W, SACHET_D + gap + s, SACHET_H + h)
     return cage + plate + top + lip
 
 
@@ -209,30 +265,86 @@ def sachet_clip() -> Manifold:
 # --------------------------------------------------------------------------
 
 def check_drawer(width, depth, height, front_min):
-    if WALL_H > front_min - 5:
-        raise SystemExit(
-            f"walls ({WALL_H:.0f} mm) would catch the scalloped front "
-            f"({front_min:.0f} mm low point): lower WALL_H")
-    if WALL_H > height - 5:
+    if WALL_H + FORK_TOP > front_min - 5:
+        raise SystemExit(f"walls ({WALL_H:.0f} mm) would catch the scalloped front "
+                         f"({front_min:.0f} mm low point): lower WALL_H")
+    if WALL_H + FORK_TOP > height - 3:
         raise SystemExit("walls taller than the drawer")
-    xs = wall_layout(width)
-    zone3 = width - xs[-1] - WALL_T / 2
-    if TRAY_W > zone3 - 4:
-        raise SystemExit(f"tray ({TRAY_W:.0f}) wider than the odds zone ({zone3:.0f})")
+
+
+def rail_pieces(width: float) -> list[tuple[float, float, tuple]]:
+    """(start x, length, local notch xs) for each back rail piece, left to right.
+
+    Pieces break midway between notches, so every notch is whole. Full pieces
+    hold RAIL_PIECE notches; the two end pieces take what's left.
+    """
+    m = grid_margin(width)
+    n = notch_count(width)
+    notches = [m + k * PITCH for k in range(1, n)]
+    cuts = [0.0]
+    x = m + (RAIL_PIECE - 0.5) * PITCH
+    while x < width - PITCH:
+        cuts.append(x)
+        x += RAIL_PIECE * PITCH
+    if width - cuts[-1] > MAX_PART:
+        cuts.append(cuts[-1] + (width - cuts[-1]) / 2)
+    cuts.append(width)
+    pieces = []
+    for x0, x1 in zip(cuts, cuts[1:]):
+        local = tuple(round(nx - x0, 2) for nx in notches if x0 < nx < x1)
+        pieces.append((x0, x1 - x0, local))
+    return pieces
 
 
 def build(width=DRAWER_W, depth=DRAWER_D, height=DRAWER_H, front_min=FRONT_MIN_H):
-    """Return ([(name, manifold, qty)], segment lengths)."""
+    """Return ([(name, manifold, suggested qty)], info)."""
     check_drawer(width, depth, height, front_min)
-    segs = segment_lengths(depth - 2 * END_GAP)
-    walls = len(SPLITS)
-    parts = [
-        ("wall_segment", wall_segment(segs[0]), len(segs) * walls),
-        ("joint_clip", joint_clip(), (len(segs) - 1) * walls),
-        ("odds_tray", tray(), 1),
-        ("sachet_clip", sachet_clip(), 2),
-    ]
-    return parts, segs
+    total = wall_length(depth)
+    segs = segment_lengths(total)
+    n_seg = len(segs)
+    m = grid_margin(width)
+    parts = []
+
+    # rails: one file per notch pattern. A front piece is a back piece
+    # turned round, so its pattern is the mirror image.
+    patterns = {}
+    for _, length, local in rail_pieces(width):
+        L = round(length, 2)
+        mirror = tuple(sorted(round(L - x, 2) for x in local))
+        for pat in (local, mirror):
+            key = (L, pat)
+            alt = (L, tuple(sorted(round(L - x, 2) for x in pat)))
+            k = key if key in patterns or alt not in patterns else alt
+            patterns[k] = patterns.get(k, 0) + 1
+    for i, ((L, pat), qty) in enumerate(patterns.items()):
+        parts.append((f"rail_{chr(ord('a') + i)}_{L:.0f}mm", rail(L, list(pat)), qty))
+
+    # long walls (enough for three walls)
+    walls = 3
+    if n_seg == 1:
+        parts.append(("wall_segment", wall_segment(segs[0], False, False), walls))
+    else:
+        parts.append(("wall_segment_end", wall_segment(segs[0], False, True), 2 * walls))
+        if n_seg > 2:
+            parts.append(("wall_segment_mid", wall_segment(segs[0], True, True),
+                          (n_seg - 2) * walls))
+        parts.append(("joint_clip", joint_clip(), (n_seg - 1) * walls))
+
+    for n in BRIDGE_SIZES:
+        span = n * PITCH
+        if span + WALL_T + 2 * FORK_SKIN <= MAX_PART:
+            parts.append((f"cross_bridge_{n}p", cross_wall(span, True, True), 2))
+    for n in SIDE_SIZES:
+        span = m + n * PITCH
+        if span + 5 <= MAX_PART:
+            parts.append((f"cross_side_{n}p", cross_wall(span, False, True), 1))
+
+    for lanes, deep in TRAY_SIZES:
+        parts.append((f"tray_{lanes}x{deep}", tray(lanes, deep), 1))
+    parts.append(("sachet_clip", sachet_clip(), 2))
+
+    info = dict(segments=segs, margin=m, notches=notch_count(width))
+    return parts, info
 
 
 def main():
@@ -244,17 +356,19 @@ def main():
     ap.add_argument("--front-min", type=float, default=FRONT_MIN_H)
     a = ap.parse_args()
 
-    parts, segs = build(a.width, a.depth, a.height, a.front_min)
+    parts, info = build(a.width, a.depth, a.height, a.front_min)
     os.makedirs(a.out, exist_ok=True)
+    for f in os.listdir(a.out):
+        if f.endswith(".stl"):
+            os.remove(os.path.join(a.out, f))
     for name, m, qty in parts:
         path = os.path.join(a.out, f"{name}.stl")
         to_trimesh(m).export(path)
         print(f"{path}  x{qty}")
-
-    xs = wall_layout(a.width)
-    print(f"\nwall centres from the left side: {', '.join(f'{x:.0f} mm' for x in xs)}")
-    print(f"each wall: {len(segs)} segments of {segs[0]:.1f} mm joined by "
-          f"{len(segs) - 1} clips")
+    segs = info["segments"]
+    print(f"\nnotches every {PITCH:.0f} mm, first at {info['margin'] + PITCH:.0f} mm "
+          f"from the left; {info['notches'] - 1} usable")
+    print(f"long wall: {len(segs)} segments of {segs[0]:.1f} mm")
 
 
 if __name__ == "__main__":
